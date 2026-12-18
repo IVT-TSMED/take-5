@@ -1,4 +1,4 @@
-const CACHE = "take5-v9";
+const CACHE = "take5-v10";
 const SHELL = [
     "./",
     "./index.html",

@@ -243,7 +243,7 @@
     <div id="modal"></div>
     <div id="toast" hidden></div>
     <script>
-        const VERSION = "v2026.12.18.2";
+        const VERSION = "v2026.12.18.3";
         const COMPANY = "In Vitro Technologies";
         const INBOX = "take5@invitro.com.au";
         // Web app link (ending in /exec) of the Google Apps Script in mail/Code.gs, which sends the email from ivt.take5@gmail.com.
@@ -494,7 +494,7 @@
         }
 
         function subjectOf(r) {
-            return "Take 5 – " + r.site + " – " + r.machineType + " – " + r.technician + " – " + shortDate(r.completedAt);
+            return "Take5 - " + r.technician + " - " + r.site + " - " + shortDate(r.completedAt);
         }
         function bodyOf(r) {
             const lines = [
