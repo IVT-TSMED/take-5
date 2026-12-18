@@ -243,9 +243,12 @@
     <div id="modal"></div>
     <div id="toast" hidden></div>
     <script>
-        const VERSION = "v2026.11.3.5";
+        const VERSION = "v2026.12.18.1";
         const COMPANY = "In Vitro Technologies";
-        const INBOX = "david.bailey@invitro.com.au";
+        const INBOX = "take5@invitro.com.au";
+        // Web app link (ending in /exec) of the Google Apps Script in mail/Code.gs, which sends the email from ivt.take5@gmail.com.
+        // While this is empty, Complete & send hands the email to the technician's own email app instead.
+        const MAIL_URL = "";
         const LOGO = "app/src/main/res/drawable-nodpi/ivt_logo.png";
         const DECLARATION = "I have stopped and thought about this job, identified the hazards and put controls in place. I will stop work and reassess if conditions change.";
 
@@ -296,8 +299,7 @@
             "Do I have the right tools, test equipment and PPE?",
             "Has the site / department contact been notified?",
             "Can the equipment be safely isolated (electrical, steam, water, air, chemical)?",
-            "Have I checked site permits and requirements (hot work, infection control)?",
-            "Do I know the emergency procedure and assembly point?"
+            "Have I checked site permits and requirements (hot work, infection control)?"
         ];
         const answers = ["Yes", "No", "N/A"];
 
@@ -484,11 +486,11 @@
                 )
             ));
         }
-        function setBusy(on) {
+        function setBusy(on, text) {
             const existing = document.getElementById("busy");
             if (!on) { if (existing) existing.remove(); return; }
             if (existing) return;
-            document.body.append(h("div", { id: "busy", class: "busy" }, h("div", {}, h("div", { class: "spinner" }), h("span", { text: "Creating report…" }))));
+            document.body.append(h("div", { id: "busy", class: "busy" }, h("div", {}, h("div", { class: "spinner" }), h("span", { text: text || "Creating report…" }))));
         }
 
         function subjectOf(r) {
@@ -508,7 +510,7 @@
             if (r.makeModel) lines.push("Make / model: " + r.makeModel);
             if (r.serialNumber) lines.push("Serial / asset no: " + r.serialNumber);
             if (r.jobNumber) lines.push("Job / work order no: " + r.jobNumber);
-            lines.push("Job type: " + r.jobType, "Scope of work: " + r.scopeOfWork, "", "HAZARDS IDENTIFIED");
+            lines.push("Job type: " + r.jobType, "Work Description / Fault: " + r.scopeOfWork, "", "HAZARDS IDENTIFIED");
             r.hazards.forEach(function (item) { lines.push("• " + item); });
             lines.push("", "CONTROLS");
             r.controlChecks.forEach(function (item) { lines.push("✓ " + item); });
@@ -527,7 +529,7 @@
             let text = bodyOf(r);
             let url = "mailto:" + INBOX + "?subject=" + encodeURIComponent(subjectOf(r)) + "&body=" + encodeURIComponent(text);
             if (url.length > 1800) {
-                text = COMPANY + " – TAKE 5 / JHA PRE-JOB RISK ASSESSMENT\n\nThe full report is in the PDF downloaded with this email.\n\nTechnician: " + r.technician + "\nSite: " + r.site + "\nMachine type: " + r.machineType + "\nJob type: " + r.jobType + "\nScope of work: " + r.scopeOfWork + "\nRef: " + r.id;
+                text = COMPANY + " – TAKE 5 / JHA PRE-JOB RISK ASSESSMENT\n\nThe full report is in the PDF downloaded with this email.\n\nTechnician: " + r.technician + "\nSite: " + r.site + "\nMachine type: " + r.machineType + "\nJob type: " + r.jobType + "\nWork Description / Fault: " + r.scopeOfWork + "\nRef: " + r.id;
                 url = "mailto:" + INBOX + "?subject=" + encodeURIComponent(subjectOf(r)) + "&body=" + encodeURIComponent(text);
             }
             return url;
@@ -583,7 +585,7 @@
             const rows = [
                 ["Technician", record.technician], ["Site", record.site], ["Department / location", record.department],
                 ["Machine type", record.machineType], ["Make / model", record.makeModel], ["Serial / asset no.", record.serialNumber],
-                ["Job / work order no.", record.jobNumber], ["Job type", record.jobType], ["Scope of work", record.scopeOfWork]
+                ["Job / work order no.", record.jobNumber], ["Job type", record.jobType], ["Work Description / Fault", record.scopeOfWork]
             ];
             let html = "<!DOCTYPE html><html><head><title>Take 5</title><style>body{font-family:sans-serif;margin:24px;color:#1e1e1e}h1{color:#276884}h2{background:#276884;color:#fff;padding:6px 8px;font-size:16px}td{vertical-align:top;padding:4px 8px 4px 0}td:first-child{color:#5f6b70;font-weight:700;width:180px}</style></head><body>";
             html += "<h1>Take 5</h1><p>Pre-job risk assessment / JHA</p><p><strong>" + esc(record.site) + " · " + esc(record.machineType) + "</strong></p>";
@@ -731,7 +733,7 @@
             row("Serial / asset no.", record.serialNumber);
             row("Job / work order no.", record.jobNumber);
             row("Job type", record.jobType);
-            row("Scope of work", record.scopeOfWork);
+            row("Work Description / Fault", record.scopeOfWork);
             section("2. Hazards and risks");
             row("Hazards", record.hazards.map(function (item) { return "•  " + item; }).join("\n"));
             section("3. Controls");
@@ -840,6 +842,76 @@
             return "mailto";
         }
 
+        function blobToBase64(blob) {
+            return new Promise(function (resolve, reject) {
+                const reader = new FileReader();
+                reader.onload = function () { resolve(String(reader.result).split(",")[1] || ""); };
+                reader.onerror = function () { reject(reader.error); };
+                reader.readAsDataURL(blob);
+            });
+        }
+        async function postEmail(record) {
+            const pdf = await blobToBase64(await buildPdf(record));
+            const stop = new AbortController();
+            const timer = setTimeout(function () { stop.abort(); }, 60000);
+            let response;
+            try {
+                // Sent as plain text so the browser does not ask the script for permission first, which Apps Script cannot answer.
+                response = await fetch(MAIL_URL, {
+                    method: "POST",
+                    headers: { "Content-Type": "text/plain;charset=utf-8" },
+                    body: JSON.stringify({ subject: subjectOf(record), body: bodyOf(record), pdfName: record.pdfFile, pdf: pdf }),
+                    signal: stop.signal
+                });
+            } catch (e) {
+                throw new Error("No connection to the mail service.");
+            } finally {
+                clearTimeout(timer);
+            }
+            let reply = null;
+            try { reply = await response.json(); } catch (e) { reply = null; }
+            if (!reply || reply.ok !== true) throw new Error(reply && reply.error ? reply.error : "The mail service did not confirm the email.");
+        }
+        const sending = new Set();
+        // Emails the Take 5 from the Take 5 Gmail account. A failed send is marked so it is tried again later.
+        async function autoSend(record) {
+            if (sending.has(record.id)) return { ok: false, error: "This Take 5 is already being sent." };
+            sending.add(record.id);
+            try {
+                await postEmail(record);
+                record.emailedAt = Date.now();
+                record.sent = true;
+                record.sendPending = false;
+                await saveRecord(record);
+                return { ok: true, error: "" };
+            } catch (e) {
+                record.sendPending = true;
+                try { await saveRecord(record); } catch (err) { /* The record is already saved; only the retry mark is lost. */ }
+                return { ok: false, error: e && e.message ? e.message : "The email could not be sent." };
+            } finally {
+                sending.delete(record.id);
+            }
+        }
+        let retrying = false;
+        async function sendPending() {
+            if (!MAIL_URL || retrying || navigator.onLine === false) return;
+            retrying = true;
+            let sent = 0;
+            try {
+                const records = await loadAll();
+                for (const record of records) {
+                    if (!record.sendPending) continue;
+                    if ((await autoSend(record)).ok) sent += 1;
+                }
+            } catch (e) { /* Tried again the next time the app opens or reconnects. */ }
+            retrying = false;
+            if (sent && screen === "home") {
+                showHome(sent === 1
+                    ? "A saved Take 5 has now been emailed to " + INBOX + "."
+                    : sent + " saved Take 5s have now been emailed to " + INBOX + ".");
+            }
+        }
+
         function validate(draft, signed) {
             const problems = [];
             if (!draft.technician.trim()) problems.push("Technician name");
@@ -847,7 +919,7 @@
             if (!draft.machineType) problems.push("Machine type");
             if (draft.machineType === "Other" && !draft.machineOther.trim()) problems.push("Describe the 'Other' machine type");
             if (!draft.jobType) problems.push("Job type");
-            if (!draft.scopeOfWork.trim()) problems.push("Scope of work");
+            if (!draft.scopeOfWork.trim()) problems.push("Work Description / Fault");
             if (!draft.hazards.length && !draft.otherHazards.trim()) problems.push("Select at least one hazard (or describe other hazards)");
             const unanswered = readinessQuestions.filter(function (q) { return !draft.readiness[q]; }).length;
             if (unanswered) problems.push("Answer all readiness questions (" + unanswered + " remaining)");
@@ -949,7 +1021,7 @@
                     h("span", { class: "muted sub", text: record.technician + " · " + dateTime(record.completedAt) }),
                     h("span", {
                         class: record.emailedAt ? "ok" : "bad",
-                        text: record.emailedAt ? "Email prepared " + dateTime(record.emailedAt) : "Not yet emailed"
+                        text: record.emailedAt ? (record.sent ? "Emailed " : "Email prepared ") + dateTime(record.emailedAt) : "Not yet emailed"
                     })
                 );
             });
@@ -962,7 +1034,9 @@
                 installOffer(),
                 h("div", { class: "section-label", text: "Completed Take 5s in this browser" }),
                 records.length ? list : h("p", { class: "muted", text: "No Take 5s yet. Completed assessments will appear here." }),
-                h("p", { class: "note", text: "Completed Take 5s stay in this browser. Sending opens an email to " + INBOX + ". On a phone the PDF is attached. On a computer it downloads so you can attach it." })
+                h("p", { class: "note", text: MAIL_URL
+                    ? "Completed Take 5s stay in this browser and are emailed to " + INBOX + " with the PDF attached. If there is no connection, the email is sent the next time the app is open with one."
+                    : "Completed Take 5s stay in this browser. Sending opens an email to " + INBOX + ". On a phone the PDF is attached. On a computer it downloads so you can attach it." })
             ]);
             if (message) snack(message);
         }
@@ -1202,7 +1276,7 @@
                     field("Serial / asset no.", false, textInput(draft.serialNumber, function (v) { draft.serialNumber = v; }, { cap: "characters" })),
                     field("Job / work order no.", false, textInput(draft.jobNumber, function (v) { draft.jobNumber = v; }, { cap: "characters" })),
                     field("Job type", true, selectInput(jobTypes, draft.jobType, function (v) { draft.jobType = v; })),
-                    field("Scope of work", true, textInput(draft.scopeOfWork, function (v) { draft.scopeOfWork = v; }, { multiline: true }))
+                    field("Work Description / Fault", true, textInput(draft.scopeOfWork, function (v) { draft.scopeOfWork = v; }, { multiline: true }))
                 ),
                 card("2", "Hazards and risks", null,
                     h("p", { class: "muted", text: "Tick all hazards present for this job:" }),
@@ -1238,7 +1312,9 @@
                     if (problems.length) { messageDialog("Please complete", problems); return; }
                     confirmDialog(
                         "Complete Take 5?",
-                        isPhone()
+                        MAIL_URL
+                            ? "Your Take 5 will be saved in this browser and emailed to " + INBOX + "."
+                            : isPhone()
                             ? "Your Take 5 will be saved. Choose your email app and the PDF is attached. If To is empty, paste " + INBOX + ", then tap Send."
                             : "Your Take 5 will be saved in this browser and your email will be addressed to " + INBOX + ". The PDF downloads so you can attach it. Make sure you tap Send.",
                         "Complete & send",
@@ -1251,11 +1327,19 @@
             fetchLocation();
 
             async function finish() {
-                setBusy(true);
+                setBusy(true, MAIL_URL ? "Sending Take 5…" : "");
                 const record = toRecord(draft, signatureUrl || exportSignature());
                 try {
                     localStorage.setItem("take5.technician", record.technician);
                     await saveRecord(record);
+                    if (MAIL_URL) {
+                        const result = await autoSend(record);
+                        setBusy(false);
+                        await showHome(result.ok
+                            ? "Take 5 saved and emailed to " + INBOX + "."
+                            : "Take 5 saved, but not emailed yet: " + result.error + " The app will send it when it is next open with a connection.");
+                        return;
+                    }
                     let outcome = "mailto";
                     try { outcome = await deliver(record); } catch (err) { outcome = "mailto"; }
                     if (outcome !== "cancelled") {
@@ -1293,7 +1377,14 @@
                 [
                     h("div", { class: "row-btns" },
                         h("button", { class: "btn", type: "button", onClick: async function () {
-                            setBusy(true);
+                            setBusy(true, MAIL_URL ? "Sending Take 5…" : "");
+                            if (MAIL_URL) {
+                                const result = await autoSend(record);
+                                setBusy(false);
+                                showDetail(id);
+                                snack(result.ok ? "Emailed to " + INBOX + "." : "Not emailed: " + result.error);
+                                return;
+                            }
                             let outcome = "mailto";
                             try { outcome = await deliver(record); } catch (err) { outcome = "mailto"; }
                             if (outcome !== "cancelled") {
@@ -1308,7 +1399,7 @@
                                 : outcome === "shared"
                                     ? "The PDF is attached. If To is empty, paste " + INBOX + " and tap Send."
                                     : "Make sure you tapped Send in your email app.");
-                        } }, "Resend email"),
+                        } }, record.emailedAt ? "Resend email" : "Send email"),
                         h("button", { class: "btn outline", type: "button", onClick: async function () {
                             setBusy(true);
                             try {
@@ -1321,7 +1412,7 @@
                     card("1", "Job details", null,
                         info("Technician", record.technician), info("Site", record.site), info("Department / location", record.department),
                         info("Machine type", record.machineType), info("Make / model", record.makeModel), info("Serial / asset no.", record.serialNumber),
-                        info("Job / work order no.", record.jobNumber), info("Job type", record.jobType), info("Scope of work", record.scopeOfWork)
+                        info("Job / work order no.", record.jobNumber), info("Job type", record.jobType), info("Work Description / Fault", record.scopeOfWork)
                     ),
                     card("2", "Hazards and risks", null, record.hazards.map(function (item) { return h("div", { text: "•  " + item }); })),
                     card("3", "Controls", null,
@@ -1359,7 +1450,8 @@
         document.addEventListener("keydown", function (e) {
             if (e.key === "Escape") closeModal();
         });
-        showHome();
+        showHome().then(sendPending);
+        window.addEventListener("online", sendPending);
         if ("serviceWorker" in navigator) {
             navigator.serviceWorker.register("sw.js").catch(function () {});
         }
